@@ -43,6 +43,11 @@ public class MainActivity extends AppCompatActivity {
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
 
+        // Disable pinch-to-zoom / double-tap-to-zoom so accidental gestures don't zoom the game.
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+
         // Keep the WebView in light mode regardless of the system setting.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false);
@@ -66,13 +71,25 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                // Kill the blue tap-highlight overlay and text selection on tap.
+                // Wrap AudioContext so whichever instance the game creates is reachable
+                // from onPause/onResume, without needing to touch the game's own script.
                 view.evaluateJavascript(
-                        "(function(){var s=document.createElement('style');"
-                                + "s.textContent='*{-webkit-tap-highlight-color:transparent !important;"
-                                + "-webkit-user-select:none !important;user-select:none !important;"
-                                + "-webkit-touch-callout:none !important;}';"
-                                + "document.head.appendChild(s);})();",
+                        "(function(){"
+                                + "var Native = window.AudioContext || window.webkitAudioContext;"
+                                + "if (!Native) return;"
+                                + "function Patched(){ var ctx = new Native(); window.__cartapAudioCtx = ctx; return ctx; }"
+                                + "Patched.prototype = Native.prototype;"
+                                + "window.AudioContext = Patched;"
+                                + "window.webkitAudioContext = Patched;"
+                                + "window.__cartapPauseAudio = function(){"
+                                + "var ctx = window.__cartapAudioCtx;"
+                                + "if (ctx && ctx.state === 'running') ctx.suspend();"
+                                + "};"
+                                + "window.__cartapResumeAudio = function(){"
+                                + "var ctx = window.__cartapAudioCtx;"
+                                + "if (ctx && ctx.state === 'suspended') ctx.resume();"
+                                + "};"
+                                + "})();",
                         null);
             }
         });
@@ -102,6 +119,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         if (webView != null) {
+            // Web Audio keeps running on its own audio thread even while the WebView's
+            // JS timers are paused, so the engine sound needs an explicit stop here.
+            webView.evaluateJavascript(
+                    "window.__cartapPauseAudio && window.__cartapPauseAudio();", null);
             webView.onPause();
         }
     }
@@ -111,6 +132,8 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         if (webView != null) {
             webView.onResume();
+            webView.evaluateJavascript(
+                    "window.__cartapResumeAudio && window.__cartapResumeAudio();", null);
         }
     }
 
