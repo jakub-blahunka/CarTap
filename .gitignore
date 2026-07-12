@@ -37,6 +37,8 @@ output.json
 .idea/
 !.idea/gitignore.xml
 
+.claude
+
 # Keystore files
 *.jks
 *.keystore
